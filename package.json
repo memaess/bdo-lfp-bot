@@ -1,0 +1,17 @@
+{
+  "name": "bdo-lfp-bot",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Discord LFP bot untuk Black Desert Online (ala Raid-Helper)",
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node test.js"
+  },
+  "engines": {
+    "node": ">=22.5"
+  },
+  "dependencies": {
+    "discord.js": "^14.29.0"
+  }
+}

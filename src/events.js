@@ -1,5 +1,5 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags } from 'discord.js';
-import { CONTENT, RECURRING_LABEL } from './bdo.js';
+import { CONTENT, RECURRING_LABEL, REMINDERS } from './bdo.js';
 import {
   deleteEvent, deleteSignupRow, dueRecurring, dueReminders,
   getEvent, getProfile, getSignup, getSignups, insertEvent, setSignupStatus, updateEventFields, upsertSignup,
@@ -16,7 +16,7 @@ function reqText(ev) {
   const parts = [];
   if (ev.min_ap > 0) parts.push(`AP ≥ ${ev.min_ap}`);
   if (ev.min_dp > 0) parts.push(`DP ≥ ${ev.min_dp}`);
-  return parts.length ? parts.join(' • ') : 'Tanpa syarat gear';
+  return parts.length ? parts.join(' • ') : 'No gear requirement';
 }
 
 function byJoined(a, b) {
@@ -35,7 +35,7 @@ function fitLines(lines, emptyText, max = 1024) {
     const line = lines[i].length > 200 ? `${lines[i].slice(0, 197)}...` : lines[i];
     const extra = line.length + (out.length ? 1 : 0);
     if (len + extra > max - 30) {
-      out.push(`… +${lines.length - i} lainnya`);
+      out.push(`… +${lines.length - i} more`);
       break;
     }
     out.push(line);
@@ -44,39 +44,65 @@ function fitLines(lines, emptyText, max = 1024) {
   return out.join('\n');
 }
 
+function gcalLink(ev) {
+  const stamp = (ms) => new Date(ms).toISOString().replace(/[-:]|\.\d{3}/g, '');
+  const url = new URL('https://calendar.google.com/calendar/render');
+  url.search = new URLSearchParams({
+    action: 'TEMPLATE', text: ev.title, dates: `${stamp(ev.start_at)}/${stamp(ev.start_at + ev.duration * 60000)}`,
+  });
+  return url.href;
+}
+
 export function buildEventEmbed(ev, signups) {
-  const t = typeOf(ev);
   const main = forStatus(signups, 'main');
   const wait = forStatus(signups, 'waitlist');
-  const tent = forStatus(signups, 'tentative');
-  const now = Date.now();
-  const cancelled = ev.status === 'cancelled';
+  const cancelled = ev.status !== 'open';
+  const started = Date.now() >= ev.start_at;
   const unix = Math.floor(ev.start_at / 1000);
+  const end = unix + ev.duration * 60;
 
   const lines = [];
-  if (cancelled) lines.push('> ❌ **Event ini dibatalkan.**');
-  else if (now >= ev.start_at) lines.push('> 🔒 **Pendaftaran ditutup (event sudah mulai).**');
+  if (cancelled) lines.push('> ❌ **This event is cancelled.**');
+  if (ev.min_ap > 0) lines.push(`MIN AP ${ev.min_ap}`);
+  if (ev.min_dp > 0) lines.push(`MIN DP ${ev.min_dp}`);
   if (ev.description) lines.push(ev.description);
+  if (ev.location) lines.push(`📍 ${ev.location}`);
   lines.push(
-    `👑 **Leader:** <@${ev.creator_id}>`,
-    `📍 **Lokasi:** ${ev.location || '-'}`,
-    `🕒 **Waktu:** <t:${unix}:F> (<t:${unix}:R>)`,
-    `👥 **Slot:** ${main.length}/${ev.capacity}`,
-    `⚙️ **Syarat:** ${reqText(ev)}`,
-    `🔁 **Ulangi:** ${RECURRING_LABEL[ev.recurring] ?? 'Tidak'}${ev.reminder_minutes > 0 ? ` • ⏰ Pengingat ${ev.reminder_minutes} menit sebelum mulai` : ''}`,
+    '',
+    `🏳️ <@${ev.creator_id}>\u2003👥 **${main.length} / ${ev.capacity}**`,
+    `📅 <t:${unix}:D>\u2003🕗 <t:${unix}:t> - <t:${end}:t>\u2003⌛ <t:${unix}:R>`,
   );
+  if (ev.recurring !== 'none') lines.push(`🔁 ${RECURRING_LABEL[ev.recurring]}`);
+  lines.push('', `✅ YES **${main.length}/${ev.capacity}**`);
 
-  const fmt = (s, i) =>
-    `${i + 1}. <@${s.user_id}> — ${s.class}${s.spec && s.spec !== 'Tidak ada' ? ` (${s.spec})` : ''} • AP ${s.ap} / DP ${s.dp}`;
+  // Numbers follow signup order across both columns. Role comes from the class.
+  const column = (icon, name, isRole) => {
+    const rows = main.map((s, i) => [s, i]).filter(([s]) => isRole(s))
+      .map(([s, i]) => `${icon} \`${i + 1}\` <@${s.user_id}>`);
+    return { name: `${icon} ${name} (${rows.length}/${ev.capacity})`, value: fitLines(rows, '-'), inline: true };
+  };
+
+  const footerLinks = [`[Gcal](${gcalLink(ev)})`];
+  if (!cancelled && started) footerLinks.push(`🔒 closed since <t:${unix}:f>`);
 
   const embed = new EmbedBuilder()
-    .setColor(cancelled ? 0x7F8C8D : t.color)
-    .setTitle(`${t.emoji} ${t.label} — ${ev.title}${cancelled ? ' (DIBATALKAN)' : ''}`)
+    .setColor(cancelled ? 0x7F8C8D : 0xFF0000)
+    .setTitle(`${ev.title}${cancelled ? ' (CANCELLED)' : ''}`)
     .setDescription(lines.join('\n').slice(0, 4096))
-    .addFields({ name: `Peserta (${main.length}/${ev.capacity})`, value: fitLines(main.map(fmt), '_Belum ada peserta._') });
-  if (wait.length) embed.addFields({ name: `Waitlist (${wait.length})`, value: fitLines(wait.map(fmt), '-') });
-  if (tent.length) embed.addFields({ name: `Ragu-ragu (${tent.length})`, value: fitLines(tent.map(fmt), '-') });
-  embed.setFooter({ text: `Event #${ev.id} • ${t.label}` });
+    .addFields(
+      column('⚔️', 'DPS', (s) => s.class !== 'Shai'),
+      column('➕', 'SHAI', (s) => s.class === 'Shai'),
+    );
+  if (wait.length) {
+    const rows = wait.map((s, i) => `${i + 1}. <@${s.user_id}> (${s.class})`);
+    embed.addFields({ name: `Waitlist (${wait.length})`, value: fitLines(rows, '-') });
+  }
+  embed.addFields({
+    name: '\u200b',
+    value: `${ev.role_id ? `🛡️ <@&${ev.role_id}>\n` : ''}${footerLinks.join(' | ')}`,
+  });
+  if (ev.image_url) embed.setImage(ev.image_url);
+  embed.setFooter({ text: `Event #${ev.id} • ${typeOf(ev).label}` });
   return embed;
 }
 
@@ -87,17 +113,12 @@ export function buildEventRows(ev, signups) {
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId(`ev:join:${ev.id}`)
-        .setLabel(mainCount >= ev.capacity ? 'Waitlist' : 'Ikut')
+        .setLabel(mainCount >= ev.capacity ? 'Waitlist' : 'Join')
         .setStyle(ButtonStyle.Success)
         .setDisabled(closed),
       new ButtonBuilder()
-        .setCustomId(`ev:tentative:${ev.id}`)
-        .setLabel('Ragu')
-        .setStyle(ButtonStyle.Secondary)
-        .setDisabled(closed),
-      new ButtonBuilder()
         .setCustomId(`ev:leave:${ev.id}`)
-        .setLabel('Keluar')
+        .setLabel('Leave')
         .setStyle(ButtonStyle.Danger)
         .setDisabled(closed),
     ),
@@ -107,7 +128,7 @@ export function buildEventRows(ev, signups) {
 export async function postEvent(client, event) {
   const channel = await client.channels.fetch(event.channel_id).catch(() => null);
   if (!channel?.isTextBased() || typeof channel.send !== 'function') {
-    throw new Error('Channel tidak ditemukan / bukan text channel.');
+    throw new Error('Channel not found or not a text channel.');
   }
   const signups = getSignups(event.id);
   const msg = await channel.send({
@@ -133,21 +154,23 @@ export async function renderEvent(client, eventId) {
       allowedMentions: { parse: [] },
     });
   } catch (err) {
-    console.warn(`Gagal update pesan event #${eventId}:`, err.message ?? err);
+    console.warn(`Failed to update message for event #${eventId}:`, err.message ?? err);
   }
 }
 
 // ---------- signup logic ----------
 
+const isClosed = (ev) => ev.status !== 'open' || Date.now() >= ev.start_at;
+
 export function fillFromWaitlist(eventId) {
   const ev = getEvent(eventId);
-  if (!ev) return [];
+  if (!ev || isClosed(ev)) return [];
   const promoted = [];
   for (;;) {
     const all = getSignups(eventId);
     const mainCount = all.filter((s) => s.status === 'main').length;
     if (mainCount >= ev.capacity) break;
-    // Waitlist yang gear-nya tidak lagi memenuhi syarat dilewati, tidak dipaksa naik.
+    // Waitlisted players who no longer meet the gear requirement are skipped.
     const candidate = forStatus(all, 'waitlist').find((s) => s.ap >= ev.min_ap && s.dp >= ev.min_dp);
     if (!candidate) break;
     setSignupStatus(eventId, candidate.user_id, 'main');
@@ -156,67 +179,58 @@ export function fillFromWaitlist(eventId) {
   return promoted;
 }
 
-export function signUp(eventId, userId, mode = 'join') {
+export function signUp(eventId, userId) {
   const ev = getEvent(eventId);
-  if (!ev) return { ok: false, message: 'Event tidak ditemukan.' };
-  if (ev.status !== 'open') return { ok: false, message: 'Event sudah dibatalkan.' };
-  if (Date.now() >= ev.start_at) return { ok: false, message: 'Event sudah mulai, pendaftaran ditutup.' };
+  if (!ev) return { ok: false, message: 'Event not found.' };
+  if (ev.status !== 'open') return { ok: false, message: 'This event is cancelled.' };
+  if (Date.now() >= ev.start_at) return { ok: false, message: 'Event has started, signups are closed.' };
 
   const profile = getProfile(ev.guild_id, userId);
-  if (!profile) return { ok: false, message: 'Profil BDO belum ada. Isi dulu pakai `/profil atur`.' };
+  if (!profile) return { ok: false, message: 'No BDO profile yet. Set it with `/profile set` first.' };
   if (profile.ap < ev.min_ap || profile.dp < ev.min_dp) {
     return {
       ok: false,
-      message: `Gear belum memenuhi syarat. Syarat: ${reqText(ev)}. Gear kamu: AP ${profile.ap} / DP ${profile.dp}.`,
+      message: `Your gear does not meet the requirement. Required: ${reqText(ev)}. Yours: AP ${profile.ap} / DP ${profile.dp}.`,
     };
   }
 
   const existing = getSignup(eventId, userId);
   const before = getSignups(eventId);
-  if (mode === 'tentative') {
-    if (existing?.status === 'main') return { ok: false, message: 'Kamu sudah terdaftar sebagai peserta. Keluar dulu untuk mengubah status.' };
-    if (existing?.status === 'waitlist') return { ok: false, message: 'Kamu sedang di waitlist. Keluar dulu untuk mengubah status.' };
-    if (existing?.status === 'tentative') return { ok: false, message: 'Kamu sudah ditandai ragu-ragu.' };
-  } else {
-    if (existing?.status === 'main') return { ok: false, message: 'Kamu sudah terdaftar sebagai peserta.' };
-    if (existing?.status === 'waitlist') {
-      const pos = forStatus(before, 'waitlist').findIndex((s) => s.user_id === userId) + 1;
-      return { ok: false, message: `Kamu sudah di waitlist (posisi ${pos}).` };
-    }
+  if (existing?.status === 'main') return { ok: false, message: 'You are already signed up.' };
+  if (existing?.status === 'waitlist') {
+    const pos = forStatus(before, 'waitlist').findIndex((s) => s.user_id === userId) + 1;
+    return { ok: false, message: `You are already on the waitlist (position ${pos}).` };
   }
 
   const mainCount = before.filter((s) => s.status === 'main').length;
-  const status = mode === 'tentative' ? 'tentative' : mainCount >= ev.capacity ? 'waitlist' : 'main';
+  const status = mainCount >= ev.capacity ? 'waitlist' : 'main';
   upsertSignup({
     event_id: eventId, user_id: userId, status, class: profile.class, spec: profile.spec,
     level: profile.level, ap: profile.ap, dp: profile.dp, joined_at: Date.now(),
   });
 
-  if (status === 'main') return { ok: true, status, message: `✅ Terdaftar sebagai peserta (${mainCount + 1}/${ev.capacity}).` };
-  if (status === 'waitlist') {
-    const pos = forStatus(getSignups(eventId), 'waitlist').findIndex((s) => s.user_id === userId) + 1;
-    return { ok: true, status, message: `🕒 Slot penuh, kamu masuk waitlist (posisi ${pos}).` };
-  }
-  return { ok: true, status, message: '❔ Ditandai ragu-ragu (tentative).' };
+  if (status === 'main') return { ok: true, status, message: `✅ Signed up (${mainCount + 1}/${ev.capacity}).` };
+  const pos = forStatus(getSignups(eventId), 'waitlist').findIndex((s) => s.user_id === userId) + 1;
+  return { ok: true, status, message: `🕒 Event is full, you are on the waitlist (position ${pos}).` };
 }
 
 export function leaveSignup(eventId, userId) {
+  const ev = getEvent(eventId);
+  if (!ev || isClosed(ev)) return { ok: false, message: 'This event is closed, the roster can no longer change.' };
   const existing = getSignup(eventId, userId);
-  if (!existing) return { ok: false, message: 'Kamu belum terdaftar di event ini.' };
+  if (!existing) return { ok: false, message: 'You are not signed up for this event.' };
   deleteSignupRow(eventId, userId);
   const promoted = existing.status === 'main' ? fillFromWaitlist(eventId) : [];
-  const label = existing.status === 'main' ? 'peserta' : existing.status === 'waitlist' ? 'waitlist' : 'ragu-ragu';
-  const extra = promoted.length ? ` ${promoted.map((id) => `<@${id}>`).join(', ')} naik dari waitlist ke peserta.` : '';
-  return { ok: true, message: `👋 Keluar dari daftar ${label}.${extra}`, promoted };
+  const label = existing.status === 'waitlist' ? 'waitlist' : 'event';
+  return { ok: true, message: `👋 You left the ${label}.`, promoted };
 }
 
 export function kickSignup(eventId, userId) {
   const existing = getSignup(eventId, userId);
-  if (!existing) return { ok: false, message: 'User itu tidak terdaftar di event ini.' };
+  if (!existing) return { ok: false, message: 'That user is not signed up for this event.' };
   deleteSignupRow(eventId, userId);
   const promoted = existing.status === 'main' ? fillFromWaitlist(eventId) : [];
-  const extra = promoted.length ? ` ${promoted.map((id) => `<@${id}>`).join(', ')} naik dari waitlist.` : '';
-  return { ok: true, message: `👢 <@${userId}> dikeluarkan dari event.${extra}`, promoted };
+  return { ok: true, message: `👢 <@${userId}> was removed from the event.`, promoted };
 }
 
 export function rebalanceCapacity(eventId) {
@@ -233,26 +247,63 @@ export function rebalanceCapacity(eventId) {
   return fillFromWaitlist(eventId);
 }
 
+// ---------- pings ----------
+
+// Replies to the event message, split so a message stays under Discord's 2000 chars / 100 mentions.
+// Returns true if at least one message was delivered.
+async function pingUsers(client, ev, text, userIds) {
+  const channel = await client.channels.fetch(ev.channel_id).catch(() => null);
+  if (!channel || typeof channel.send !== 'function') return false;
+  const msg = ev.message_id && channel.messages
+    ? await channel.messages.fetch(ev.message_id).catch(() => null)
+    : null;
+  let delivered = false;
+  for (let i = 0; i < userIds.length; i += 70) {
+    const users = userIds.slice(i, i + 70);
+    const payload = {
+      content: `${text} ${users.map((id) => `<@${id}>`).join(', ')}`,
+      allowedMentions: { users, parse: [] },
+    };
+    let sent = msg ? await msg.reply(payload).then(() => true, () => false) : false;
+    if (!sent) {
+      sent = await channel.send(payload).then(() => true, (err) => {
+        console.warn(`Failed to ping for event #${ev.id}:`, err.message ?? err);
+        return false;
+      });
+    }
+    delivered ||= sent;
+  }
+  return delivered;
+}
+
+export async function notifyPromoted(client, eventId, userIds) {
+  if (!userIds?.length) return;
+  const ev = getEvent(eventId);
+  await pingUsers(client, ev, `🎉 Moved from the waitlist into **${ev.title}** (#${ev.id}):`, userIds);
+}
+
 export async function handleEventButton(interaction) {
   const [, action, rawId] = String(interaction.customId).split(':');
   const id = Number(rawId);
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   const ev = Number.isInteger(id) ? getEvent(id) : null;
   if (!ev || ev.guild_id !== interaction.guildId) {
-    return interaction.editReply({ content: 'Event tidak ditemukan.' });
+    return interaction.editReply({ content: 'Event not found.' });
   }
 
   let res;
-  if (action === 'join') res = signUp(id, interaction.user.id, 'join');
-  else if (action === 'tentative') res = signUp(id, interaction.user.id, 'tentative');
+  if (action === 'join') res = signUp(id, interaction.user.id);
   else if (action === 'leave') res = leaveSignup(id, interaction.user.id);
-  else return interaction.editReply({ content: 'Aksi tidak dikenal.' });
+  else return interaction.editReply({ content: 'Unknown action.' });
 
-  if (res.ok) await renderEvent(interaction.client, id);
+  if (res.ok) {
+    await renderEvent(interaction.client, id);
+    await notifyPromoted(interaction.client, id, res.promoted);
+  }
   return interaction.editReply({ content: res.message });
 }
 
-// ---------- scheduler: pengingat + event berulang ----------
+// ---------- scheduler: reminders + recurring events ----------
 
 export async function schedulerTick(client) {
   if (ticking) return;
@@ -260,31 +311,19 @@ export async function schedulerTick(client) {
   try {
     const now = Date.now();
 
-    for (const ev of dueReminders(now)) {
-      updateEventFields(ev.id, { reminder_sent: 1 });
-      const signups = getSignups(ev.id).filter((s) => s.status === 'main' || s.status === 'tentative');
-      if (!signups.length) continue;
-      const channel = await client.channels.fetch(ev.channel_id).catch(() => null);
-      if (!channel || typeof channel.send !== 'function') continue;
-
+    for (const ev of dueReminders(now, Math.max(...REMINDERS))) {
+      // reminder_sent = smallest reminder already sent, in minutes (0 = none; 1 = legacy flag).
+      const due = Math.min(...REMINDERS.filter((m) => ev.start_at - now <= m * 60000));
+      if (ev.reminder_sent > 1 && ev.reminder_sent <= due) continue;
+      const users = getSignups(ev.id).filter((s) => s.status === 'main').map((s) => s.user_id);
       const unix = Math.floor(ev.start_at / 1000);
-      const users = [...new Set([ev.creator_id, ...signups.map((s) => s.user_id)])];
-      const payload = {
-        content: `⏰ **${ev.title}** (#${ev.id}) mulai <t:${unix}:R>! Peserta: ${signups.map((s) => `<@${s.user_id}>`).join(', ')}`,
-        allowedMentions: { users, parse: [] },
-      };
-      let sent = false;
-      if (ev.message_id && channel.messages) {
-        const msg = await channel.messages.fetch(ev.message_id).catch(() => null);
-        if (msg) sent = await msg.reply(payload).then(() => true).catch(() => false);
-      }
-      if (!sent) {
-        await channel.send(payload).catch((err) => console.warn(`Gagal kirim pengingat event #${ev.id}:`, err.message ?? err));
-      }
+      const ok = !users.length
+        || await pingUsers(client, ev, `⏰ **${ev.title}** (#${ev.id}) starts <t:${unix}:R>!`, users);
+      // Left unmarked on failure, so the next tick retries.
+      if (ok) updateEventFields(ev.id, { reminder_sent: due });
     }
 
     for (const ev of dueRecurring(now)) {
-      updateEventFields(ev.id, { next_created: 1 });
       const step = ev.recurring === 'daily' ? DAY : 7 * DAY;
       let nextStart = ev.start_at + step;
       while (nextStart <= now) nextStart += step;
@@ -293,8 +332,10 @@ export async function schedulerTick(client) {
       });
       try {
         await postEvent(client, getEvent(nextId));
+        updateEventFields(ev.id, { next_created: 1 });
       } catch (err) {
-        console.warn(`Gagal posting event berulang #${nextId}:`, err.message ?? err);
+        // ponytail: retries every tick, forever if the channel is gone; add backoff if the logs get noisy.
+        console.warn(`Failed to post recurring event #${nextId}, will retry:`, err.message ?? err);
         deleteEvent(nextId);
       }
     }

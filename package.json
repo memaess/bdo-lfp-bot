@@ -3,13 +3,13 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Discord LFP bot untuk Black Desert Online (ala Raid-Helper)",
+  "description": "Discord LFP bot for Black Desert Online (Raid-Helper style)",
   "scripts": {
     "start": "node src/index.js",
     "test": "node test.js"
   },
   "engines": {
-    "node": ">=22.5"
+    "node": ">=22.13"
   },
   "dependencies": {
     "discord.js": "^14.29.0"

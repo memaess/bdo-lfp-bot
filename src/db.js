@@ -68,6 +68,11 @@ function openDb(path) {
   conn.exec('PRAGMA foreign_keys = ON;');
   if (path !== ':memory:') conn.exec('PRAGMA journal_mode = WAL;');
   conn.exec(SCHEMA);
+  const have = conn.prepare('PRAGMA table_info(events)').all().map((c) => c.name);
+  for (const [col, def] of [['duration', 'INTEGER NOT NULL DEFAULT 120'], ['image_url', 'TEXT'], ['role_id', 'TEXT']]) {
+    if (!have.includes(col)) conn.exec(`ALTER TABLE events ADD COLUMN ${col} ${def}`);
+  }
+  for (const t of ['profiles', 'signups']) conn.exec(`UPDATE ${t} SET spec = 'None' WHERE spec = 'Tidak ada'`);
   return conn;
 }
 
@@ -94,12 +99,13 @@ export function setProfile(p) {
 export function insertEvent(e) {
   const info = db.prepare(`
     INSERT INTO events (guild_id, channel_id, message_id, creator_id, type, title, location, description,
-      start_at, capacity, min_ap, min_dp, recurring, reminder_minutes, reminder_sent, next_created, status, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      start_at, capacity, min_ap, min_dp, recurring, reminder_sent, next_created, status, created_at, duration, image_url, role_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     e.guild_id, e.channel_id, e.message_id ?? null, e.creator_id, e.type, e.title, e.location ?? null,
     e.description ?? null, e.start_at, e.capacity, e.min_ap ?? 0, e.min_dp ?? 0, e.recurring ?? 'none',
-    e.reminder_minutes ?? 30, e.reminder_sent ?? 0, e.next_created ?? 0, e.status ?? 'open', e.created_at ?? Date.now(),
+    e.reminder_sent ?? 0, e.next_created ?? 0, e.status ?? 'open', e.created_at ?? Date.now(),
+    e.duration ?? 120, e.image_url ?? null, e.role_id ?? null,
   );
   return Number(info.lastInsertRowid);
 }
@@ -114,7 +120,7 @@ export function deleteEvent(id) {
 
 const EVENT_COLUMNS = new Set([
   'channel_id', 'message_id', 'creator_id', 'title', 'location', 'description', 'start_at', 'capacity',
-  'min_ap', 'min_dp', 'recurring', 'reminder_minutes', 'reminder_sent', 'next_created', 'status',
+  'min_ap', 'min_dp', 'duration', 'image_url', 'role_id', 'recurring', 'reminder_sent', 'next_created', 'status',
 ]);
 
 export function updateEventFields(id, fields) {
@@ -129,19 +135,16 @@ export function listUpcomingEvents(guildId, now) {
     .all(guildId, now);
 }
 
-export function dueReminders(now) {
-  return db.prepare(`
-    SELECT * FROM events
-    WHERE status = 'open' AND reminder_sent = 0 AND reminder_minutes > 0
-      AND start_at > ? AND (start_at - reminder_minutes * 60000) <= ?
-    ORDER BY start_at ASC
-  `).all(now, now);
+export function dueReminders(now, maxMinutes) {
+  return db.prepare("SELECT * FROM events WHERE status = 'open' AND start_at > ? AND start_at <= ? ORDER BY start_at ASC")
+    .all(now, now + maxMinutes * 60000);
 }
 
+// 'skipped' = one occurrence cancelled, series goes on. 'cancelled' = series stopped.
 export function dueRecurring(now) {
   return db.prepare(`
     SELECT * FROM events
-    WHERE status = 'open' AND recurring IN ('daily', 'weekly') AND next_created = 0 AND start_at <= ?
+    WHERE status IN ('open', 'skipped') AND recurring IN ('daily', 'weekly') AND next_created = 0 AND start_at <= ?
     ORDER BY start_at ASC
   `).all(now);
 }

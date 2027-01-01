@@ -2,90 +2,95 @@ import {
   ChannelType, EmbedBuilder, InteractionContextType, MessageFlags, PermissionFlagsBits, SlashCommandBuilder,
 } from 'discord.js';
 import {
-  CLASSES, CONTENT, RECURRING_LABEL, UserError, cleanLine, cleanText, normalizeClass, parseEventId,
+  CLASSES, CONTENT, RECURRING_LABEL, UserError, cleanLine, cleanText, normalizeClass, parseEventId, parseImageUrl,
   requireFutureWaktu, validateEventConfig,
 } from './bdo.js';
 import {
   deleteEvent, deleteTemplate, getEvent, getProfile, getSignups, getTemplate, insertEvent,
   listTemplates, listUpcomingEvents, saveTemplate, setProfile, updateEventFields,
 } from './db.js';
-import { kickSignup, postEvent, rebalanceCapacity, renderEvent } from './events.js';
+import { kickSignup, notifyPromoted, postEvent, rebalanceCapacity, renderEvent } from './events.js';
 
 const typeChoices = Object.entries(CONTENT).map(([value, t]) => ({ name: `${t.emoji} ${t.label}`.slice(0, 100), value }));
 
 const profil = new SlashCommandBuilder()
-  .setName('profil')
-  .setDescription('Profil BDO: class, AP, DP')
-  .addSubcommand((s) => s.setName('lihat').setDescription('Lihat profil BDO')
-    .addUserOption((o) => o.setName('user').setDescription('User lain (opsional)')))
-  .addSubcommand((s) => s.setName('atur').setDescription('Atur / update profil BDO')
-    .addStringOption((o) => o.setName('class').setDescription('Class BDO').setRequired(true).setAutocomplete(true))
+  .setName('profile')
+  .setDescription('BDO profile: class, AP, DP')
+  .addSubcommand((s) => s.setName('view').setDescription('View a BDO profile')
+    .addUserOption((o) => o.setName('user').setDescription('Another user (optional)')))
+  .addSubcommand((s) => s.setName('set').setDescription('Set or update your BDO profile')
+    .addStringOption((o) => o.setName('class').setDescription('BDO class').setRequired(true).setAutocomplete(true))
     .addIntegerOption((o) => o.setName('ap').setDescription('Attack Power').setRequired(true).setMinValue(0).setMaxValue(1000))
     .addIntegerOption((o) => o.setName('dp').setDescription('Defense Power').setRequired(true).setMinValue(0).setMaxValue(1000))
-    .addStringOption((o) => o.setName('spesialisasi').setDescription('Awakening / Succession').addChoices(
-      { name: 'Awakening', value: 'Awakening' }, { name: 'Succession', value: 'Succession' }, { name: 'Tidak ada (mis. Shai)', value: 'Tidak ada' }))
-    .addIntegerOption((o) => o.setName('level').setDescription('Level karakter').setMinValue(1).setMaxValue(100)))
+    .addStringOption((o) => o.setName('spec').setDescription('Awakening / Succession').addChoices(
+      { name: 'Awakening', value: 'Awakening' }, { name: 'Succession', value: 'Succession' }, { name: 'None (e.g. Shai)', value: 'None' }))
+    .addIntegerOption((o) => o.setName('level').setDescription('Character level').setMinValue(1).setMaxValue(100)))
   .setContexts(InteractionContextType.Guild);
 
 const event = new SlashCommandBuilder()
   .setName('event')
-  .setDescription('Kelola event LFP BDO')
-  .addSubcommand((s) => s.setName('buat').setDescription('Buat event LFP baru')
-    .addStringOption((o) => o.setName('tipe').setDescription('Jenis konten BDO').setRequired(true).addChoices(...typeChoices))
-    .addStringOption((o) => o.setName('judul').setDescription('Judul event').setRequired(true).setMaxLength(100))
-    .addStringOption((o) => o.setName('waktu').setDescription('DD/MM HH:mm WIB, atau unix timestamp detik').setRequired(true))
-    .addIntegerOption((o) => o.setName('kapasitas').setDescription('Slot peserta (default 5)').setMinValue(2).setMaxValue(100))
-    .addStringOption((o) => o.setName('lokasi').setDescription('Spot / lokasi (opsional)').setAutocomplete(true).setMaxLength(100))
-    .addIntegerOption((o) => o.setName('min_ap').setDescription('Minimal AP (0 = tanpa syarat)').setMinValue(0).setMaxValue(1000))
-    .addIntegerOption((o) => o.setName('min_dp').setDescription('Minimal DP (0 = tanpa syarat)').setMinValue(0).setMaxValue(1000))
-    .addStringOption((o) => o.setName('deskripsi').setDescription('Catatan tambahan (opsional)').setMaxLength(1000))
-    .addStringOption((o) => o.setName('ulang').setDescription('Buat ulang otomatis')
-      .addChoices({ name: 'Tidak', value: 'none' }, { name: 'Harian', value: 'daily' }, { name: 'Mingguan', value: 'weekly' }))
-    .addIntegerOption((o) => o.setName('ingatkan').setDescription('Pengingat sebelum mulai, menit (0 = mati, default 30)').setMinValue(0).setMaxValue(1440))
-    .addChannelOption((o) => o.setName('channel').setDescription('Channel posting (default: channel ini)')
+  .setDescription('Manage BDO LFP events')
+  .addSubcommand((s) => s.setName('create').setDescription('Create a new LFP event')
+    .addStringOption((o) => o.setName('type').setDescription('BDO content type').setRequired(true).addChoices(...typeChoices))
+    .addStringOption((o) => o.setName('title').setDescription('Event title').setRequired(true).setMaxLength(100))
+    .addStringOption((o) => o.setName('time').setDescription('DD/MM HH:mm (UTC+7) or unix timestamp in seconds').setRequired(true))
+    .addIntegerOption((o) => o.setName('capacity').setDescription('Member slots (default 5)').setMinValue(2).setMaxValue(100))
+    .addStringOption((o) => o.setName('location').setDescription('Spot / location (optional)').setAutocomplete(true).setMaxLength(100))
+    .addIntegerOption((o) => o.setName('min_ap').setDescription('Minimum AP (0 = none)').setMinValue(0).setMaxValue(1000))
+    .addIntegerOption((o) => o.setName('min_dp').setDescription('Minimum DP (0 = none)').setMinValue(0).setMaxValue(1000))
+    .addStringOption((o) => o.setName('description').setDescription('Extra notes (optional)').setMaxLength(1000))
+    .addIntegerOption((o) => o.setName('duration').setDescription('Length in minutes (default 120)').setMinValue(15).setMaxValue(1440))
+    .addStringOption((o) => o.setName('image').setDescription('Banner image link (https://)'))
+    .addRoleOption((o) => o.setName('role').setDescription('Role shown on the event (not pinged)'))
+    .addStringOption((o) => o.setName('repeat').setDescription('Repeat automatically')
+      .addChoices({ name: 'No', value: 'none' }, { name: 'Daily', value: 'daily' }, { name: 'Weekly', value: 'weekly' }))
+    .addChannelOption((o) => o.setName('channel').setDescription('Channel to post in (default: this one)')
       .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)))
-  .addSubcommand((s) => s.setName('edit').setDescription('Edit event (leader / Manage Server)')
-    .addStringOption((o) => o.setName('id').setDescription('ID event, contoh: 12').setRequired(true))
-    .addStringOption((o) => o.setName('judul').setDescription('Judul baru').setMaxLength(100))
-    .addStringOption((o) => o.setName('waktu').setDescription('Waktu baru: DD/MM HH:mm WIB atau unix timestamp'))
-    .addIntegerOption((o) => o.setName('kapasitas').setDescription('Kapasitas baru').setMinValue(2).setMaxValue(100))
-    .addStringOption((o) => o.setName('lokasi').setDescription('Lokasi / spot baru').setAutocomplete(true).setMaxLength(100))
-    .addIntegerOption((o) => o.setName('min_ap').setDescription('Minimal AP baru').setMinValue(0).setMaxValue(1000))
-    .addIntegerOption((o) => o.setName('min_dp').setDescription('Minimal DP baru').setMinValue(0).setMaxValue(1000))
-    .addStringOption((o) => o.setName('deskripsi').setDescription('Deskripsi baru').setMaxLength(1000))
-    .addStringOption((o) => o.setName('ulang').setDescription('Ubah pengulangan')
-      .addChoices({ name: 'Tidak', value: 'none' }, { name: 'Harian', value: 'daily' }, { name: 'Mingguan', value: 'weekly' }))
-    .addIntegerOption((o) => o.setName('ingatkan').setDescription('Pengingat baru, menit (0 = mati)').setMinValue(0).setMaxValue(1440)))
-  .addSubcommand((s) => s.setName('batal').setDescription('Batalkan event (leader / Manage Server)')
-    .addStringOption((o) => o.setName('id').setDescription('ID event').setRequired(true)))
-  .addSubcommand((s) => s.setName('leader').setDescription('Pindah leader event (leader / Manage Server)')
-    .addStringOption((o) => o.setName('id').setDescription('ID event').setRequired(true))
-    .addUserOption((o) => o.setName('user').setDescription('Leader baru').setRequired(true)))
-  .addSubcommand((s) => s.setName('kick').setDescription('Keluarkan peserta (leader / Manage Server)')
-    .addStringOption((o) => o.setName('id').setDescription('ID event').setRequired(true))
-    .addUserOption((o) => o.setName('user').setDescription('Peserta yang dikeluarkan').setRequired(true)))
-  .addSubcommand((s) => s.setName('list').setDescription('Daftar event aktif di server ini'))
+  .addSubcommand((s) => s.setName('edit').setDescription('Edit an event (leader / Manage Server)')
+    .addStringOption((o) => o.setName('id').setDescription('Event ID, e.g. 12').setRequired(true))
+    .addStringOption((o) => o.setName('title').setDescription('New title').setMaxLength(100))
+    .addStringOption((o) => o.setName('time').setDescription('New time: DD/MM HH:mm (UTC+7) or unix timestamp'))
+    .addIntegerOption((o) => o.setName('capacity').setDescription('New capacity').setMinValue(2).setMaxValue(100))
+    .addStringOption((o) => o.setName('location').setDescription('New location / spot').setAutocomplete(true).setMaxLength(100))
+    .addIntegerOption((o) => o.setName('min_ap').setDescription('New minimum AP').setMinValue(0).setMaxValue(1000))
+    .addIntegerOption((o) => o.setName('min_dp').setDescription('New minimum DP').setMinValue(0).setMaxValue(1000))
+    .addStringOption((o) => o.setName('description').setDescription('New description').setMaxLength(1000))
+    .addIntegerOption((o) => o.setName('duration').setDescription('Length in minutes (default 120)').setMinValue(15).setMaxValue(1440))
+    .addStringOption((o) => o.setName('image').setDescription('Banner image link (https://)'))
+    .addRoleOption((o) => o.setName('role').setDescription('Role shown on the event (not pinged)'))
+    .addStringOption((o) => o.setName('repeat').setDescription('Change repeat')
+      .addChoices({ name: 'No', value: 'none' }, { name: 'Daily', value: 'daily' }, { name: 'Weekly', value: 'weekly' })))
+  .addSubcommand((s) => s.setName('cancel').setDescription('Cancel an event (leader / Manage Server)')
+    .addStringOption((o) => o.setName('id').setDescription('Event ID').setRequired(true))
+    .addBooleanOption((o) => o.setName('stop_series').setDescription('Recurring events: also stop all future repeats')))
+  .addSubcommand((s) => s.setName('leader').setDescription('Transfer event leader (leader / Manage Server)')
+    .addStringOption((o) => o.setName('id').setDescription('Event ID').setRequired(true))
+    .addUserOption((o) => o.setName('user').setDescription('New leader').setRequired(true)))
+  .addSubcommand((s) => s.setName('kick').setDescription('Remove a member (leader / Manage Server)')
+    .addStringOption((o) => o.setName('id').setDescription('Event ID').setRequired(true))
+    .addUserOption((o) => o.setName('user').setDescription('Member to remove').setRequired(true)))
+  .addSubcommand((s) => s.setName('list').setDescription('List active events in this server'))
   .setContexts(InteractionContextType.Guild);
 
 const template = new SlashCommandBuilder()
   .setName('template')
-  .setDescription('Template event berulang')
-  .addSubcommand((s) => s.setName('simpan').setDescription('Simpan event jadi template')
-    .addStringOption((o) => o.setName('nama').setDescription('Nama template').setRequired(true).setMaxLength(50))
-    .addStringOption((o) => o.setName('id').setDescription('ID event sumber').setRequired(true)))
-  .addSubcommand((s) => s.setName('pakai').setDescription('Buat event dari template')
-    .addStringOption((o) => o.setName('nama').setDescription('Nama template').setRequired(true).setAutocomplete(true))
-    .addStringOption((o) => o.setName('waktu').setDescription('DD/MM HH:mm WIB, atau unix timestamp detik').setRequired(true))
-    .addChannelOption((o) => o.setName('channel').setDescription('Channel posting (default: channel ini)')
+  .setDescription('Reusable event templates')
+  .addSubcommand((s) => s.setName('save').setDescription('Save an event as a template')
+    .addStringOption((o) => o.setName('name').setDescription('Template name').setRequired(true).setMaxLength(50))
+    .addStringOption((o) => o.setName('id').setDescription('Source event ID').setRequired(true)))
+  .addSubcommand((s) => s.setName('use').setDescription('Create an event from a template')
+    .addStringOption((o) => o.setName('name').setDescription('Template name').setRequired(true).setAutocomplete(true))
+    .addStringOption((o) => o.setName('time').setDescription('DD/MM HH:mm (UTC+7) or unix timestamp in seconds').setRequired(true))
+    .addChannelOption((o) => o.setName('channel').setDescription('Channel to post in (default: this one)')
       .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)))
-  .addSubcommand((s) => s.setName('daftar').setDescription('Lihat semua template'))
-  .addSubcommand((s) => s.setName('hapus').setDescription('Hapus template')
-    .addStringOption((o) => o.setName('nama').setDescription('Nama template').setRequired(true).setAutocomplete(true)))
+  .addSubcommand((s) => s.setName('list').setDescription('List all templates'))
+  .addSubcommand((s) => s.setName('delete').setDescription('Delete a template')
+    .addStringOption((o) => o.setName('name').setDescription('Template name').setRequired(true).setAutocomplete(true)))
   .setContexts(InteractionContextType.Guild);
 
 const bantuan = new SlashCommandBuilder()
-  .setName('bantuan')
-  .setDescription('Cara pakai bot LFP BDO')
+  .setName('help')
+  .setDescription('How to use the BDO LFP bot')
   .setContexts(InteractionContextType.Guild);
 
 export const commands = [profil, event, template, bantuan];
@@ -94,73 +99,83 @@ export const commands = [profil, event, template, bantuan];
 
 function mustEvent(gid, rawId) {
   const ev = getEvent(parseEventId(rawId));
-  if (!ev || ev.guild_id !== gid) throw new UserError('Event tidak ditemukan di server ini.');
+  if (!ev || ev.guild_id !== gid) throw new UserError('Event not found in this server.');
   return ev;
 }
 
 function ensureCanManage(interaction, ev) {
   const ok = interaction.user.id === ev.creator_id
     || Boolean(interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild));
-  if (!ok) throw new UserError('Hanya leader event atau moderator (Manage Server) yang bisa melakukan ini.');
+  if (!ok) throw new UserError('Only the event leader or a moderator (Manage Server) can do this.');
 }
 
 function profileEmbed(p, user) {
   return new EmbedBuilder()
     .setColor(0x2ECC71)
     .setAuthor({ name: user.username, iconURL: user.displayAvatarURL() })
-    .setTitle('Profil BDO')
+    .setTitle('BDO Profile')
     .addFields(
       { name: 'Class', value: p.class, inline: true },
-      { name: 'Spesialisasi', value: p.spec || '-', inline: true },
+      { name: 'Spec', value: p.spec || '-', inline: true },
       { name: 'Level', value: p.level != null ? String(p.level) : '-', inline: true },
       { name: 'AP', value: String(p.ap), inline: true },
       { name: 'DP', value: String(p.dp), inline: true },
     )
-    .setFooter({ text: 'Terakhir diperbarui' })
+    .setFooter({ text: 'Last updated' })
     .setTimestamp(new Date(p.updated_at));
 }
 
 function targetChannelId(interaction) {
-  const ch = interaction.options.getChannel('channel');
-  if (ch) {
-    if (!ch.isTextBased() || typeof ch.send !== 'function') throw new UserError('Channel tidak bisa dikirimi pesan.');
-    return ch.id;
+  const ch = interaction.options.getChannel('channel') ?? interaction.channel;
+  if (!ch?.isTextBased() || typeof ch.send !== 'function') throw new UserError('I cannot send messages to that channel.');
+  // The bot posts on the user's behalf, so the user must be allowed to post there too.
+  const send = ch.isThread?.() ? PermissionFlagsBits.SendMessagesInThreads : PermissionFlagsBits.SendMessages;
+  if (!ch.permissionsFor(interaction.member)?.has([PermissionFlagsBits.ViewChannel, send])) {
+    throw new UserError('You do not have permission to post in that channel.');
   }
-  if (!interaction.channel?.isTextBased() || typeof interaction.channel.send !== 'function') {
-    throw new UserError('Channel ini tidak bisa dikirimi pesan.');
-  }
-  return interaction.channelId;
+  return ch.id;
 }
 
 const eventLink = (gid, channelId, msgId) => `https://discord.com/channels/${gid}/${channelId}/${msgId}`;
 
-async function createAndPost(client, guildId, channelId, creatorId, type, cfg, location, description) {
+async function createAndPost(client, guildId, channelId, creatorId, type, cfg, location, description, look) {
   const id = insertEvent({
-    guild_id: guildId, channel_id: channelId, creator_id: creatorId, type,
+    ...look, guild_id: guildId, channel_id: channelId, creator_id: creatorId, type,
     title: cfg.title, location, description, start_at: cfg.start_at, capacity: cfg.capacity,
-    min_ap: cfg.min_ap, min_dp: cfg.min_dp, recurring: cfg.recurring, reminder_minutes: cfg.reminder_minutes,
+    min_ap: cfg.min_ap, min_dp: cfg.min_dp, recurring: cfg.recurring,
   });
   try {
     const msg = await postEvent(client, getEvent(id));
     return { id, msg };
   } catch (err) {
     deleteEvent(id);
-    throw new UserError(`Gagal posting event ke channel: ${err.message ?? err}`);
+    throw new UserError(`Failed to post the event to the channel: ${err.message ?? err}`);
   }
+}
+
+function lookOptions(interaction) {
+  const out = {};
+  const duration = interaction.options.getInteger('duration');
+  if (duration !== null) out.duration = duration;
+  const image = interaction.options.getString('image');
+  if (image !== null) out.image_url = parseImageUrl(image);
+  const role = interaction.options.getRole('role');
+  if (role !== null) out.role_id = role.id;
+  return out;
 }
 
 // ---------- handlers ----------
 
 async function handleProfil(interaction) {
   const gid = interaction.guildId;
-  if (interaction.options.getSubcommand() === 'lihat') {
+  if (interaction.options.getSubcommand() === 'view') {
     const target = interaction.options.getUser('user') ?? interaction.user;
     const p = getProfile(gid, target.id);
     if (!p) {
       return interaction.editReply({
         content: target.id === interaction.user.id
-          ? 'Profil BDO belum ada. Isi dengan `/profil atur`.'
-          : `**${target.username}** belum punya profil BDO.`,
+          ? 'No BDO profile yet. Set one with `/profile set`.'
+          : `**${target.username}** has no BDO profile yet.`,
       });
     }
     return interaction.editReply({ embeds: [profileEmbed(p, target)] });
@@ -169,11 +184,11 @@ async function handleProfil(interaction) {
   const cls = normalizeClass(interaction.options.getString('class', true));
   const ap = interaction.options.getInteger('ap', true);
   const dp = interaction.options.getInteger('dp', true);
-  const spec = interaction.options.getString('spesialisasi');
+  const spec = interaction.options.getString('spec');
   const level = interaction.options.getInteger('level');
   setProfile({ guild_id: gid, user_id: interaction.user.id, class: cls, spec, level, ap, dp, updated_at: Date.now() });
   return interaction.editReply({
-    content: `✅ Profil disimpan: **${cls}**${spec ? ` (${spec})` : ''} • AP ${ap} / DP ${dp}${level ? ` • Lv ${level}` : ''}.`,
+    content: `✅ Profile saved: **${cls}**${spec ? ` (${spec})` : ''} • AP ${ap} / DP ${dp}${level ? ` • Lv ${level}` : ''}.`,
     embeds: [profileEmbed(getProfile(gid, interaction.user.id), interaction.user)],
   });
 }
@@ -182,39 +197,38 @@ async function handleEvent(interaction, client) {
   const gid = interaction.guildId;
   const sub = interaction.options.getSubcommand();
 
-  if (sub === 'buat') {
-    const type = interaction.options.getString('tipe', true);
-    if (!CONTENT[type]) throw new UserError('Tipe event tidak dikenal.');
-    const startAt = requireFutureWaktu(interaction.options.getString('waktu', true));
+  if (sub === 'create') {
+    const type = interaction.options.getString('type', true);
+    if (!CONTENT[type]) throw new UserError('Unknown event type.');
+    const startAt = requireFutureWaktu(interaction.options.getString('time', true));
     const cfg = validateEventConfig({
-      title: interaction.options.getString('judul', true),
-      capacity: interaction.options.getInteger('kapasitas') ?? 5,
+      title: interaction.options.getString('title', true),
+      capacity: interaction.options.getInteger('capacity') ?? 5,
       min_ap: interaction.options.getInteger('min_ap') ?? 0,
       min_dp: interaction.options.getInteger('min_dp') ?? 0,
-      recurring: interaction.options.getString('ulang') ?? 'none',
-      reminder_minutes: interaction.options.getInteger('ingatkan') ?? 30,
+      recurring: interaction.options.getString('repeat') ?? 'none',
       start_at: startAt,
     });
-    const locRaw = interaction.options.getString('lokasi');
-    const descRaw = interaction.options.getString('deskripsi');
-    const location = locRaw ? cleanLine(locRaw, 'Lokasi', 100) : null;
-    const description = descRaw ? cleanText(descRaw, 'Deskripsi', 1000) || null : null;
+    const locRaw = interaction.options.getString('location');
+    const descRaw = interaction.options.getString('description');
+    const location = locRaw ? cleanLine(locRaw, 'Location', 100) : null;
+    const description = descRaw ? cleanText(descRaw, 'Description', 1000) || null : null;
     const channelId = targetChannelId(interaction);
-    const { id, msg } = await createAndPost(client, gid, channelId, interaction.user.id, type, cfg, location, description);
-    return interaction.editReply({ content: `✅ Event **#${id}** dibuat: ${eventLink(gid, channelId, msg.id)}` });
+    const { id, msg } = await createAndPost(client, gid, channelId, interaction.user.id, type, cfg, location, description, lookOptions(interaction));
+    return interaction.editReply({ content: `✅ Event **#${id}** created: ${eventLink(gid, channelId, msg.id)}` });
   }
 
   if (sub === 'list') {
     const events = listUpcomingEvents(gid, Date.now()).slice(0, 10);
-    if (!events.length) return interaction.editReply({ content: 'Tidak ada event aktif. Buat dengan `/event buat`.' });
+    if (!events.length) return interaction.editReply({ content: 'No active events. Create one with `/event create`.' });
     const lines = events.map((e) => {
       const t = CONTENT[e.type] ?? CONTENT.other;
       const main = getSignups(e.id).filter((s) => s.status === 'main').length;
-      const link = e.message_id ? ` • [buka](${eventLink(gid, e.channel_id, e.message_id)})` : '';
+      const link = e.message_id ? ` • [open](${eventLink(gid, e.channel_id, e.message_id)})` : '';
       return `**#${e.id}** ${t.emoji} **${e.title}** — <t:${Math.floor(e.start_at / 1000)}:R> • ${main}/${e.capacity}`
         + `${e.location ? ` • ${e.location}` : ''}${link}`;
     });
-    const embed = new EmbedBuilder().setColor(0x3498DB).setTitle('Event LFP Aktif').setDescription(lines.join('\n').slice(0, 4096));
+    const embed = new EmbedBuilder().setColor(0x3498DB).setTitle('Active LFP Events').setDescription(lines.join('\n').slice(0, 4096));
     return interaction.editReply({ embeds: [embed] });
   }
 
@@ -223,51 +237,54 @@ async function handleEvent(interaction, client) {
 
   if (sub === 'edit') {
     const fields = {};
-    const judul = interaction.options.getString('judul');
-    if (judul !== null) fields.title = cleanLine(judul, 'Judul', 100);
-    const waktu = interaction.options.getString('waktu');
+    const judul = interaction.options.getString('title');
+    if (judul !== null) fields.title = cleanLine(judul, 'Title', 100);
+    const waktu = interaction.options.getString('time');
     if (waktu !== null) {
       fields.start_at = requireFutureWaktu(waktu);
       fields.reminder_sent = 0;
     }
-    const kap = interaction.options.getInteger('kapasitas');
+    const kap = interaction.options.getInteger('capacity');
     if (kap !== null) fields.capacity = kap;
-    const lokasi = interaction.options.getString('lokasi');
-    if (lokasi !== null) fields.location = cleanLine(lokasi, 'Lokasi', 100);
+    const lokasi = interaction.options.getString('location');
+    if (lokasi !== null) fields.location = cleanLine(lokasi, 'Location', 100);
     const minAp = interaction.options.getInteger('min_ap');
     if (minAp !== null) fields.min_ap = minAp;
     const minDp = interaction.options.getInteger('min_dp');
     if (minDp !== null) fields.min_dp = minDp;
-    const desk = interaction.options.getString('deskripsi');
-    if (desk !== null) fields.description = cleanText(desk, 'Deskripsi', 1000) || null;
-    const ulang = interaction.options.getString('ulang');
+    const desk = interaction.options.getString('description');
+    if (desk !== null) fields.description = cleanText(desk, 'Description', 1000) || null;
+    const ulang = interaction.options.getString('repeat');
     if (ulang !== null) fields.recurring = ulang;
-    const ingatkan = interaction.options.getInteger('ingatkan');
-    if (ingatkan !== null) fields.reminder_minutes = ingatkan;
-    if (!Object.keys(fields).length) throw new UserError('Tidak ada perubahan yang dikirim.');
+    Object.assign(fields, lookOptions(interaction));
+    if (!Object.keys(fields).length) throw new UserError('No changes provided.');
 
     updateEventFields(ev.id, fields);
     if (fields.capacity !== undefined || fields.min_ap !== undefined || fields.min_dp !== undefined) {
-      rebalanceCapacity(ev.id);
+      const promoted = rebalanceCapacity(ev.id);
+      await notifyPromoted(client, ev.id, promoted);
     }
     await renderEvent(client, ev.id);
-    return interaction.editReply({ content: `✅ Event **#${ev.id}** diperbarui.` });
+    return interaction.editReply({ content: `✅ Event **#${ev.id}** updated.` });
   }
 
-  if (sub === 'batal') {
-    if (ev.status === 'cancelled') throw new UserError('Event sudah dibatalkan.');
-    updateEventFields(ev.id, { status: 'cancelled' });
+  if (sub === 'cancel') {
+    const stop = interaction.options.getBoolean('stop_series') ?? false;
+    if (ev.status === 'cancelled' || (ev.status === 'skipped' && !stop)) throw new UserError('This event is already cancelled.');
+    const skip = ev.recurring !== 'none' && !stop;
+    updateEventFields(ev.id, { status: skip ? 'skipped' : 'cancelled' });
     await renderEvent(client, ev.id);
-    return interaction.editReply({ content: `🗑️ Event **#${ev.id}** dibatalkan.` });
+    const note = skip ? ' The series continues; use `stop_series` to end it.' : '';
+    return interaction.editReply({ content: `🗑️ Event **#${ev.id}** cancelled.${note}` });
   }
 
   if (sub === 'leader') {
     const target = interaction.options.getUser('user', true);
-    if (target.bot) throw new UserError('Bot tidak bisa jadi leader.');
-    if (target.id === ev.creator_id) throw new UserError('User itu sudah leader event ini.');
+    if (target.bot) throw new UserError('A bot cannot be the leader.');
+    if (target.id === ev.creator_id) throw new UserError('That user is already the leader.');
     updateEventFields(ev.id, { creator_id: target.id });
     await renderEvent(client, ev.id);
-    return interaction.editReply({ content: `👑 Leader event **#${ev.id}** dipindah ke <@${target.id}>.` });
+    return interaction.editReply({ content: `👑 Leader of event **#${ev.id}** is now <@${target.id}>.` });
   }
 
   if (sub === 'kick') {
@@ -275,74 +292,80 @@ async function handleEvent(interaction, client) {
     const res = kickSignup(ev.id, target.id);
     if (!res.ok) throw new UserError(res.message);
     await renderEvent(client, ev.id);
+    await notifyPromoted(client, ev.id, res.promoted);
     return interaction.editReply({ content: res.message });
   }
 
-  throw new UserError('Subcommand tidak dikenal.');
+  throw new UserError('Unknown subcommand.');
 }
 
 async function handleTemplate(interaction, client) {
   const gid = interaction.guildId;
   const sub = interaction.options.getSubcommand();
 
-  if (sub === 'simpan') {
-    const name = cleanLine(interaction.options.getString('nama', true), 'Nama template', 50).toLowerCase();
+  if (sub === 'save') {
+    const name = cleanLine(interaction.options.getString('name', true), 'Template name', 50).toLowerCase();
     const ev = mustEvent(gid, interaction.options.getString('id', true));
     ensureCanManage(interaction, ev);
     const config = {
       type: ev.type, title: ev.title, location: ev.location, description: ev.description,
       capacity: ev.capacity, min_ap: ev.min_ap, min_dp: ev.min_dp, recurring: ev.recurring,
-      reminder_minutes: ev.reminder_minutes,
+      duration: ev.duration, image_url: ev.image_url, role_id: ev.role_id,
     };
+    const old = getTemplate(gid, name);
+    if (old && old.creator_id !== interaction.user.id && !interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
+      throw new UserError(`Template \`${name}\` belongs to someone else. Pick another name.`);
+    }
     saveTemplate({ guild_id: gid, name, creator_id: interaction.user.id, config });
-    return interaction.editReply({ content: `💾 Template \`${name}\` disimpan dari event **#${ev.id}**. Buat event dengan \`/template pakai\`.` });
+    return interaction.editReply({ content: `💾 Template \`${name}\` saved from event **#${ev.id}**. Use it with \`/template use\`.` });
   }
 
-  if (sub === 'pakai') {
-    const name = cleanLine(interaction.options.getString('nama', true), 'Nama template', 50).toLowerCase();
+  if (sub === 'use') {
+    const name = cleanLine(interaction.options.getString('name', true), 'Template name', 50).toLowerCase();
     const tpl = getTemplate(gid, name);
-    if (!tpl) throw new UserError(`Template \`${name}\` tidak ditemukan. Cek \`/template daftar\`.`);
+    if (!tpl) throw new UserError(`Template \`${name}\` not found. Check \`/template list\`.`);
     const c = tpl.config;
-    const startAt = requireFutureWaktu(interaction.options.getString('waktu', true));
+    const startAt = requireFutureWaktu(interaction.options.getString('time', true));
     const cfg = validateEventConfig({
       title: c.title, capacity: c.capacity, min_ap: c.min_ap, min_dp: c.min_dp,
-      recurring: c.recurring, reminder_minutes: c.reminder_minutes, start_at: startAt,
+      recurring: c.recurring, start_at: startAt,
     });
     const channelId = targetChannelId(interaction);
     const { id, msg } = await createAndPost(
       client, gid, channelId, interaction.user.id, CONTENT[c.type] ? c.type : 'other', cfg,
-      c.location ? cleanLine(c.location, 'Lokasi', 100) : null,
-      c.description ? cleanText(c.description, 'Deskripsi', 1000) || null : null,
+      c.location ? cleanLine(c.location, 'Location', 100) : null,
+      c.description ? cleanText(c.description, 'Description', 1000) || null : null,
+      { duration: c.duration, image_url: c.image_url, role_id: c.role_id },
     );
-    return interaction.editReply({ content: `✅ Event **#${id}** dibuat dari template \`${name}\`: ${eventLink(gid, channelId, msg.id)}` });
+    return interaction.editReply({ content: `✅ Event **#${id}** created from template \`${name}\`: ${eventLink(gid, channelId, msg.id)}` });
   }
 
-  if (sub === 'daftar') {
+  if (sub === 'list') {
     const tpls = listTemplates(gid);
-    if (!tpls.length) return interaction.editReply({ content: 'Belum ada template. Simpan event dengan `/template simpan`.' });
+    if (!tpls.length) return interaction.editReply({ content: 'No templates yet. Save one with `/template save`.' });
     const lines = tpls.slice(0, 30).map((tpl) => {
       const c = tpl.config;
       const t = CONTENT[c.type] ?? CONTENT.other;
-      return `**${tpl.name}** ${t.emoji} — ${c.title} • ${c.capacity} slot`
+      return `**${tpl.name}** ${t.emoji} — ${c.title} • ${c.capacity} slots`
         + `${c.min_ap ? ` • AP ≥ ${c.min_ap}` : ''}${c.min_dp ? ` • DP ≥ ${c.min_dp}` : ''}`
         + `${c.recurring !== 'none' ? ` • ${RECURRING_LABEL[c.recurring]}` : ''}`;
     });
-    const embed = new EmbedBuilder().setColor(0x9B59B6).setTitle('Template Event').setDescription(lines.join('\n').slice(0, 4096));
+    const embed = new EmbedBuilder().setColor(0x9B59B6).setTitle('Event Templates').setDescription(lines.join('\n').slice(0, 4096));
     return interaction.editReply({ embeds: [embed] });
   }
 
-  if (sub === 'hapus') {
-    const name = cleanLine(interaction.options.getString('nama', true), 'Nama template', 50).toLowerCase();
+  if (sub === 'delete') {
+    const name = cleanLine(interaction.options.getString('name', true), 'Template name', 50).toLowerCase();
     const tpl = getTemplate(gid, name);
-    if (!tpl) throw new UserError(`Template \`${name}\` tidak ditemukan.`);
+    if (!tpl) throw new UserError(`Template \`${name}\` not found.`);
     const allowed = tpl.creator_id === interaction.user.id
       || Boolean(interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild));
-    if (!allowed) throw new UserError('Hanya pembuat template atau moderator (Manage Server) yang bisa menghapus.');
+    if (!allowed) throw new UserError('Only the template creator or a moderator (Manage Server) can delete it.');
     deleteTemplate(gid, name);
-    return interaction.editReply({ content: `🗑️ Template \`${name}\` dihapus.` });
+    return interaction.editReply({ content: `🗑️ Template \`${name}\` deleted.` });
   }
 
-  throw new UserError('Subcommand tidak dikenal.');
+  throw new UserError('Unknown subcommand.');
 }
 
 function helpEmbed() {
@@ -350,45 +373,45 @@ function helpEmbed() {
     .setColor(0xE67E22)
     .setTitle('🎮 BDO LFP Bot')
     .setDescription([
-      '**Alur cepat**',
-      '1. `/profil atur` — isi class, AP, DP (gear dicek otomatis saat daftar event).',
-      '2. `/event buat` — buat LFP: Grind Spot, Boss Scroll, Atoraxxion, Guild Boss, Node War/Siege, atau Lainnya.',
-      '3. Klik **Ikut** / **Ragu** / **Keluar** di embed event. Slot penuh -> otomatis masuk **waitlist**; peserta utama keluar -> waitlist pertama naik.',
-      '4. Edit / batalkan / pindah leader / kick oleh leader event atau moderator (Manage Server).',
+      '**Quick start**',
+      '1. `/profile set`: enter class, AP, DP (gear is checked when you sign up).',
+      '2. `/event create`: Grind Spot, Boss Scroll, Atoraxxion, Guild Boss, Node War/Siege, Black Shrine (BSH), AOB, or Other.',
+      '3. Press **Join** / **Leave** on the event. A full event puts you on the **waitlist**; you get pinged if you move up.',
+      '4. The event leader or a moderator (Manage Server) can edit, cancel, transfer or kick.',
       '',
-      '**Waktu:** format `DD/MM HH:mm` (WIB / UTC+7) atau unix timestamp detik. Contoh: `25/12 20:00`.',
-      '**Berulang:** pilih Harian/Mingguan; instance berikutnya dibuat otomatis saat event mulai.',
-      '**Pengingat:** default 30 menit sebelum mulai (atur lewat opsi `ingatkan`, 0 = mati).',
+      '**Time:** `DD/MM HH:mm` (UTC+7 / WIB) or unix timestamp in seconds. Example: `25/12 20:00`.',
+      '**Repeat:** Daily/Weekly; the next event is posted when the current one starts.',
+      '**Reminders:** 2 hours, 1 hour, 15 minutes and 5 minutes before start.',
     ].join('\n'))
     .addFields(
-      { name: 'Profil', value: '`/profil atur` • `/profil lihat [user]`' },
-      { name: 'Event', value: '`/event buat` • `/event edit` • `/event batal` • `/event leader` • `/event kick` • `/event list`' },
-      { name: 'Template', value: '`/template simpan` • `/template pakai` • `/template daftar` • `/template hapus`' },
+      { name: 'Profile', value: '`/profile set` • `/profile view [user]`' },
+      { name: 'Event', value: '`/event create` • `/event edit` • `/event cancel` • `/event leader` • `/event kick` • `/event list`' },
+      { name: 'Template', value: '`/template save` • `/template use` • `/template list` • `/template delete`' },
     );
 }
 
 export async function executeCommand(interaction, client) {
   if (!interaction.guildId) {
-    return interaction.reply({ content: 'Command hanya bisa dipakai di server.', flags: MessageFlags.Ephemeral });
+    return interaction.reply({ content: 'This command can only be used in a server.', flags: MessageFlags.Ephemeral });
   }
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   try {
     switch (interaction.commandName) {
-      case 'profil':
+      case 'profile':
         return await handleProfil(interaction);
       case 'event':
         return await handleEvent(interaction, client);
       case 'template':
         return await handleTemplate(interaction, client);
-      case 'bantuan':
+      case 'help':
         return await interaction.editReply({ embeds: [helpEmbed()] });
       default:
-        return await interaction.editReply({ content: 'Command tidak dikenal.' });
+        return await interaction.editReply({ content: 'Unknown command.' });
     }
   } catch (err) {
     if (err instanceof UserError) return interaction.editReply({ content: `❌ ${err.message}` });
     console.error('Command error:', err);
-    return interaction.editReply({ content: '❌ Terjadi error saat memproses command.' }).catch(() => {});
+    return interaction.editReply({ content: '❌ Something went wrong while running the command.' }).catch(() => {});
   }
 }
 
@@ -397,13 +420,13 @@ export async function handleAutocomplete(interaction) {
   const q = String(focused.value ?? '').toLowerCase();
   let pool = [];
 
-  if (interaction.commandName === 'profil' && focused.name === 'class') {
+  if (interaction.commandName === 'profile' && focused.name === 'class') {
     pool = CLASSES;
   } else if (interaction.commandName === 'template') {
     pool = listTemplates(interaction.guildId ?? '').map((t) => t.name);
-  } else if (interaction.commandName === 'event' && focused.name === 'lokasi') {
+  } else if (interaction.commandName === 'event' && focused.name === 'location') {
     const sub = interaction.options.getSubcommand(false);
-    const type = sub === 'buat' ? interaction.options.getString('tipe') : null;
+    const type = sub === 'create' ? interaction.options.getString('type') : null;
     pool = type && CONTENT[type]
       ? CONTENT[type].spots
       : Object.values(CONTENT).flatMap((t) => t.spots);

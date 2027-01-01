@@ -1,11 +1,17 @@
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags } from 'discord.js';
-import { CONTENT, RECURRING_LABEL, REMINDERS } from './bdo.js';
+import { CONTENT, RECURRING_LABEL, REMINDERS, isImageUrl } from './bdo.js';
 import {
   deleteEvent, deleteSignupRow, dueRecurring, dueReminders,
   getEvent, getProfile, getSignup, getSignups, insertEvent, setSignupStatus, updateEventFields, upsertSignup,
 } from './db.js';
 
 const DAY = 86400_000;
+const BANNER = fileURLToPath(new URL('../banner.png', import.meta.url));
+
+// Black Shrine events get the bundled banner unless they carry their own image.
+const usesBanner = (ev) => ev.type === 'bsh' && !isImageUrl(ev.image_url) && existsSync(BANNER);
 let ticking = false;
 
 function typeOf(ev) {
@@ -101,7 +107,8 @@ export function buildEventEmbed(ev, signups) {
     name: '\u200b',
     value: `${ev.role_id ? `🛡️ <@&${ev.role_id}>\n` : ''}${footerLinks.join(' | ')}`,
   });
-  if (ev.image_url) embed.setImage(ev.image_url);
+  if (usesBanner(ev)) embed.setImage('attachment://banner.png');
+  else if (isImageUrl(ev.image_url)) embed.setImage(ev.image_url);
   embed.setFooter({ text: `Event #${ev.id} • ${typeOf(ev).label}` });
   return embed;
 }
@@ -134,6 +141,7 @@ export async function postEvent(client, event) {
   const msg = await channel.send({
     embeds: [buildEventEmbed(event, signups)],
     components: buildEventRows(event, signups),
+    files: usesBanner(event) ? [BANNER] : [],
     allowedMentions: { parse: [] },
   });
   updateEventFields(event.id, { message_id: msg.id });
@@ -151,11 +159,28 @@ export async function renderEvent(client, eventId) {
     await msg.edit({
       embeds: [buildEventEmbed(ev, signups)],
       components: buildEventRows(ev, signups),
+      // Replace rather than append, so edits never stack duplicate banners.
+      files: usesBanner(ev) ? [BANNER] : [],
+      attachments: [],
       allowedMentions: { parse: [] },
     });
   } catch (err) {
     console.warn(`Failed to update message for event #${eventId}:`, err.message ?? err);
   }
+}
+
+// Removes the post and the event (signups cascade). A recurring series ends with it.
+export async function removeEvent(client, ev) {
+  if (ev.message_id) {
+    try {
+      const channel = await client.channels.fetch(ev.channel_id);
+      await channel.messages.delete(ev.message_id);
+    } catch (err) {
+      // 10003 / 10008: channel or message already gone. Anything else keeps the event.
+      if (err.code !== 10003 && err.code !== 10008) throw err;
+    }
+  }
+  deleteEvent(ev.id);
 }
 
 // ---------- signup logic ----------

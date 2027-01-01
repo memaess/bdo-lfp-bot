@@ -36,6 +36,7 @@ Tests (no token needed): `npm test`
 | `/event create type title time [capacity] [location] [min_ap] [min_dp] [description] [duration] [image] [role] [repeat] [channel]` | Create an event |
 | `/event edit id [fields...]` | Edit (leader / Manage Server) |
 | `/event cancel id [stop_series]` | Cancel (leader / Manage Server) |
+| `/event delete id` | Delete a wrongly made event and its post (leader / Manage Server) |
 | `/event leader id user` | Transfer leader (leader / Manage Server) |
 | `/event kick id user` | Remove a member (leader / Manage Server) |
 | `/event list` | Active events |
@@ -45,7 +46,7 @@ Tests (no token needed): `npm test`
 ## How it works
 
 - **Types:** Grind Spot, Boss Scroll, Atoraxxion, Guild Boss, Node War/Siege, Black Shrine (BSH), AOB, Other.
-- **Look:** DPS and SHAI columns (from your profile class), signup order numbers, Google Calendar link. Optional `image` (https link), `role` and `duration`.
+- **Look:** DPS and SHAI columns (from your profile class), signup order numbers, Google Calendar link. Black Shrine events show `banner.png` from the project root by default. Optional `image` (direct https image link), `role` and `duration`.
 - **Buttons:** **Join** (gear checked, waitlist when full) and **Leave**. Both close when the event starts.
 - **Waitlist:** the first eligible player moves up automatically and gets pinged.
 - **Time:** `DD/MM HH:mm` or `DD/MM/YYYY HH:mm` in UTC+7 (WIB), or a unix timestamp in seconds.

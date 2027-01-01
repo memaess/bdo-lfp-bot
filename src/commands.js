@@ -9,7 +9,7 @@ import {
   deleteEvent, deleteTemplate, getEvent, getProfile, getSignups, getTemplate, insertEvent,
   listTemplates, listUpcomingEvents, saveTemplate, setProfile, updateEventFields,
 } from './db.js';
-import { kickSignup, notifyPromoted, postEvent, rebalanceCapacity, renderEvent } from './events.js';
+import { kickSignup, notifyPromoted, postEvent, rebalanceCapacity, removeEvent, renderEvent } from './events.js';
 
 const typeChoices = Object.entries(CONTENT).map(([value, t]) => ({ name: `${t.emoji} ${t.label}`.slice(0, 100), value }));
 
@@ -63,6 +63,8 @@ const event = new SlashCommandBuilder()
   .addSubcommand((s) => s.setName('cancel').setDescription('Cancel an event (leader / Manage Server)')
     .addStringOption((o) => o.setName('id').setDescription('Event ID').setRequired(true))
     .addBooleanOption((o) => o.setName('stop_series').setDescription('Recurring events: also stop all future repeats')))
+  .addSubcommand((s) => s.setName('delete').setDescription('Delete a wrongly made event and its post (leader / Manage Server)')
+    .addStringOption((o) => o.setName('id').setDescription('Event ID').setRequired(true)))
   .addSubcommand((s) => s.setName('leader').setDescription('Transfer event leader (leader / Manage Server)')
     .addStringOption((o) => o.setName('id').setDescription('Event ID').setRequired(true))
     .addUserOption((o) => o.setName('user').setDescription('New leader').setRequired(true)))
@@ -278,6 +280,11 @@ async function handleEvent(interaction, client) {
     return interaction.editReply({ content: `🗑️ Event **#${ev.id}** cancelled.${note}` });
   }
 
+  if (sub === 'delete') {
+    await removeEvent(client, ev);
+    return interaction.editReply({ content: `🗑️ Event **#${ev.id}** deleted.` });
+  }
+
   if (sub === 'leader') {
     const target = interaction.options.getUser('user', true);
     if (target.bot) throw new UserError('A bot cannot be the leader.');
@@ -385,7 +392,7 @@ function helpEmbed() {
     ].join('\n'))
     .addFields(
       { name: 'Profile', value: '`/profile set` • `/profile view [user]`' },
-      { name: 'Event', value: '`/event create` • `/event edit` • `/event cancel` • `/event leader` • `/event kick` • `/event list`' },
+      { name: 'Event', value: '`/event create` • `/event edit` • `/event cancel` • `/event delete` • `/event leader` • `/event kick` • `/event list`' },
       { name: 'Template', value: '`/template save` • `/template use` • `/template list` • `/template delete`' },
     );
 }

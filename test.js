@@ -353,4 +353,38 @@ dbm.updateEventFields(s1, { channel_id: "c-sched" });
 await evm.schedulerTick(fakeClient);
 assert.equal(dbm.getEvent(s1).next_created, 1);
 
+// ---------- banner ----------
+const b = dbm.insertEvent({
+  guild_id: G,
+  channel_id: "c-sched",
+  creator_id: "u1",
+  type: "bsh",
+  title: "Banner",
+  start_at: Date.now() + 3600_000,
+  capacity: 5,
+  image_url: "https://example.com/some-page/",
+});
+assert.equal(
+  evm.buildEventEmbed(dbm.getEvent(b), []).toJSON().image.url,
+  "attachment://banner.png",
+);
+
+// ---------- delete ----------
+const failing = (code) => ({
+  channels: {
+    fetch: async () => ({
+      messages: {
+        delete: async () => {
+          throw Object.assign(new Error("x"), { code });
+        },
+      },
+    }),
+  },
+});
+dbm.updateEventFields(b, { message_id: "m" });
+await assert.rejects(evm.removeEvent(failing(50013), dbm.getEvent(b)));
+assert.ok(dbm.getEvent(b));
+await evm.removeEvent(failing(10008), dbm.getEvent(b));
+assert.equal(dbm.getEvent(b), null);
+
 console.log("OK: all tests passed");

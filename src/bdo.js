@@ -209,10 +209,12 @@ export function normalizeClass(raw) {
   return CLASSES.find((c) => c.toLowerCase() === s.toLowerCase()) ?? s;
 }
 
+export const isImageUrl = (url) => /\.(png|jpe?g|gif|webp)(\?|$)/i.test(url ?? "");
+
 export function parseImageUrl(raw) {
   const url = URL.parse(String(raw ?? "").trim());
-  if (url?.protocol !== "https:" || url.href.length > 1000)
-    throw new UserError("Image must be an https:// link.");
+  if (url?.protocol !== "https:" || url.href.length > 1000 || !isImageUrl(url.href))
+    throw new UserError("Image must be a direct https:// link to a png, jpg, gif or webp file.");
   return url.href;
 }
 

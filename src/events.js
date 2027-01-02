@@ -81,12 +81,7 @@ export function buildEventEmbed(ev, signups) {
   if (ev.recurring !== 'none') lines.push(`🔁 ${RECURRING_LABEL[ev.recurring]}`);
   lines.push('', `✅ YES **${main.length}/${ev.capacity}**`);
 
-  // Numbers follow signup order across both columns. Role comes from the class.
-  const column = (icon, name, isRole) => {
-    const rows = main.map((s, i) => [s, i]).filter(([s]) => isRole(s))
-      .map(([s, i]) => `${icon} \`${i + 1}\` <@${s.user_id}>`);
-    return { name: `${icon} ${name} (${rows.length}/${ev.capacity})`, value: fitLines(rows, '-'), inline: true };
-  };
+  const roster = main.map((s, i) => `⚔️ \`${i + 1}\` <@${s.user_id}>`);
 
   const footerLinks = [`[Gcal](${gcalLink(ev)})`];
   if (!cancelled && started) footerLinks.push(`🔒 closed since <t:${unix}:f>`);
@@ -95,12 +90,9 @@ export function buildEventEmbed(ev, signups) {
     .setColor(cancelled ? 0x7F8C8D : 0xFF0000)
     .setTitle(`${ev.title}${cancelled ? ' (CANCELLED)' : ''}`)
     .setDescription(lines.join('\n').slice(0, 4096))
-    .addFields(
-      column('⚔️', 'DPS', (s) => s.class !== 'Shai'),
-      column('➕', 'SHAI', (s) => s.class === 'Shai'),
-    );
+    .addFields({ name: `⚔️ MEMBERS (${main.length}/${ev.capacity})`, value: fitLines(roster, '-') });
   if (wait.length) {
-    const rows = wait.map((s, i) => `${i + 1}. <@${s.user_id}> (${s.class})`);
+    const rows = wait.map((s, i) => `${i + 1}. <@${s.user_id}>`);
     embed.addFields({ name: `Waitlist (${wait.length})`, value: fitLines(rows, '-') });
   }
   embed.addFields({
@@ -230,8 +222,7 @@ export function signUp(eventId, userId) {
   const mainCount = before.filter((s) => s.status === 'main').length;
   const status = mainCount >= ev.capacity ? 'waitlist' : 'main';
   upsertSignup({
-    event_id: eventId, user_id: userId, status, class: profile.class, spec: profile.spec,
-    level: profile.level, ap: profile.ap, dp: profile.dp, joined_at: Date.now(),
+    event_id: eventId, user_id: userId, status, level: profile.level, ap: profile.ap, dp: profile.dp, joined_at: Date.now(),
   });
 
   if (status === 'main') return { ok: true, status, message: `✅ Signed up (${mainCount + 1}/${ev.capacity}).` };

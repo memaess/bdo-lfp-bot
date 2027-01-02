@@ -2,7 +2,7 @@ import {
   ChannelType, EmbedBuilder, InteractionContextType, MessageFlags, PermissionFlagsBits, SlashCommandBuilder,
 } from 'discord.js';
 import {
-  CLASSES, CONTENT, RECURRING_LABEL, UserError, cleanLine, cleanText, normalizeClass, parseEventId, parseImageUrl,
+  CONTENT, RECURRING_LABEL, UserError, cleanLine, cleanText, parseEventId, parseImageUrl,
   requireFutureWaktu, validateEventConfig,
 } from './bdo.js';
 import {
@@ -15,15 +15,12 @@ const typeChoices = Object.entries(CONTENT).map(([value, t]) => ({ name: `${t.em
 
 const profil = new SlashCommandBuilder()
   .setName('profile')
-  .setDescription('BDO profile: class, AP, DP')
+  .setDescription('BDO profile: AP, DP')
   .addSubcommand((s) => s.setName('view').setDescription('View a BDO profile')
     .addUserOption((o) => o.setName('user').setDescription('Another user (optional)')))
   .addSubcommand((s) => s.setName('set').setDescription('Set or update your BDO profile')
-    .addStringOption((o) => o.setName('class').setDescription('BDO class').setRequired(true).setAutocomplete(true))
     .addIntegerOption((o) => o.setName('ap').setDescription('Attack Power').setRequired(true).setMinValue(0).setMaxValue(1000))
     .addIntegerOption((o) => o.setName('dp').setDescription('Defense Power').setRequired(true).setMinValue(0).setMaxValue(1000))
-    .addStringOption((o) => o.setName('spec').setDescription('Awakening / Succession').addChoices(
-      { name: 'Awakening', value: 'Awakening' }, { name: 'Succession', value: 'Succession' }, { name: 'None (e.g. Shai)', value: 'None' }))
     .addIntegerOption((o) => o.setName('level').setDescription('Character level').setMinValue(1).setMaxValue(100)))
   .setContexts(InteractionContextType.Guild);
 
@@ -117,8 +114,6 @@ function profileEmbed(p, user) {
     .setAuthor({ name: user.username, iconURL: user.displayAvatarURL() })
     .setTitle('BDO Profile')
     .addFields(
-      { name: 'Class', value: p.class, inline: true },
-      { name: 'Spec', value: p.spec || '-', inline: true },
       { name: 'Level', value: p.level != null ? String(p.level) : '-', inline: true },
       { name: 'AP', value: String(p.ap), inline: true },
       { name: 'DP', value: String(p.dp), inline: true },
@@ -183,14 +178,12 @@ async function handleProfil(interaction) {
     return interaction.editReply({ embeds: [profileEmbed(p, target)] });
   }
 
-  const cls = normalizeClass(interaction.options.getString('class', true));
   const ap = interaction.options.getInteger('ap', true);
   const dp = interaction.options.getInteger('dp', true);
-  const spec = interaction.options.getString('spec');
   const level = interaction.options.getInteger('level');
-  setProfile({ guild_id: gid, user_id: interaction.user.id, class: cls, spec, level, ap, dp, updated_at: Date.now() });
+  setProfile({ guild_id: gid, user_id: interaction.user.id, level, ap, dp, updated_at: Date.now() });
   return interaction.editReply({
-    content: `✅ Profile saved: **${cls}**${spec ? ` (${spec})` : ''} • AP ${ap} / DP ${dp}${level ? ` • Lv ${level}` : ''}.`,
+    content: `✅ Profile saved: AP ${ap} / DP ${dp}${level ? ` • Lv ${level}` : ''}.`,
     embeds: [profileEmbed(getProfile(gid, interaction.user.id), interaction.user)],
   });
 }
@@ -381,7 +374,7 @@ function helpEmbed() {
     .setTitle('🎮 BDO LFP Bot')
     .setDescription([
       '**Quick start**',
-      '1. `/profile set`: enter class, AP, DP (gear is checked when you sign up).',
+      '1. `/profile set`: enter AP, DP (gear is checked when you sign up).',
       '2. `/event create`: Grind Spot, Boss Scroll, Atoraxxion, Guild Boss, Node War/Siege, Black Shrine (BSH), AOB, or Other.',
       '3. Press **Join** / **Leave** on the event. A full event puts you on the **waitlist**; you get pinged if you move up.',
       '4. The event leader or a moderator (Manage Server) can edit, cancel, transfer or kick.',
@@ -427,9 +420,7 @@ export async function handleAutocomplete(interaction) {
   const q = String(focused.value ?? '').toLowerCase();
   let pool = [];
 
-  if (interaction.commandName === 'profile' && focused.name === 'class') {
-    pool = CLASSES;
-  } else if (interaction.commandName === 'template') {
+  if (interaction.commandName === 'template') {
     pool = listTemplates(interaction.guildId ?? '').map((t) => t.name);
   } else if (interaction.commandName === 'event' && focused.name === 'location') {
     const sub = interaction.options.getSubcommand(false);

@@ -1,7 +1,7 @@
 # BDO LFP Bot
 
 Discord LFP (Looking For Party) bot for **Black Desert Online**, Raid-Helper style:
-gear profiles (class, AP, DP), events with gear requirements, automatic waitlist, reminders,
+gear profiles (AP, DP), events with gear requirements, automatic waitlist, reminders,
 recurring events and templates.
 
 Needs Node.js 22.13+. Uses Node's built-in SQLite (`node:sqlite`); the only dependency is `discord.js`.
@@ -31,7 +31,7 @@ Tests (no token needed): `npm test`
 
 | Command | Description |
 | --- | --- |
-| `/profile set class ap dp [spec] [level]` | Save your BDO profile |
+| `/profile set ap dp [level]` | Save your BDO profile |
 | `/profile view [user]` | View a profile |
 | `/event create type title time [capacity] [location] [min_ap] [min_dp] [description] [duration] [image] [role] [repeat] [channel]` | Create an event |
 | `/event edit id [fields...]` | Edit (leader / Manage Server) |
@@ -46,7 +46,7 @@ Tests (no token needed): `npm test`
 ## How it works
 
 - **Types:** Grind Spot, Boss Scroll, Atoraxxion, Guild Boss, Node War/Siege, Black Shrine (BSH), AOB, Other.
-- **Look:** DPS and SHAI columns (from your profile class), signup order numbers, Google Calendar link. Black Shrine events show `banner.png` from the project root by default. Optional `image` (direct https image link), `role` and `duration`.
+- **Look:** one member list with signup order numbers, Google Calendar link. Black Shrine events show `banner.png` from the project root by default. Optional `image` (direct https image link), `role` and `duration`.
 - **Buttons:** **Join** (gear checked, waitlist when full) and **Leave**. Both close when the event starts.
 - **Waitlist:** the first eligible player moves up automatically and gets pinged.
 - **Time:** `DD/MM HH:mm` or `DD/MM/YYYY HH:mm` in UTC+7 (WIB), or a unix timestamp in seconds.

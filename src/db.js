@@ -91,7 +91,7 @@ export function setProfile(p) {
     ON CONFLICT(guild_id, user_id) DO UPDATE SET
       class = excluded.class, spec = excluded.spec, level = excluded.level,
       ap = excluded.ap, dp = excluded.dp, updated_at = excluded.updated_at
-  `).run(p.guild_id, p.user_id, p.class, p.spec ?? null, p.level ?? null, p.ap, p.dp, p.updated_at ?? Date.now());
+  `).run(p.guild_id, p.user_id, p.class ?? '', p.spec ?? null, p.level ?? null, p.ap, p.dp, p.updated_at ?? Date.now()); // ponytail: class/spec unused, columns kept to avoid a migration
 }
 
 // ---------- events ----------
@@ -166,7 +166,7 @@ export function upsertSignup(s) {
     ON CONFLICT(event_id, user_id) DO UPDATE SET
       status = excluded.status, class = excluded.class, spec = excluded.spec, level = excluded.level,
       ap = excluded.ap, dp = excluded.dp, joined_at = excluded.joined_at
-  `).run(s.event_id, s.user_id, s.status, s.class, s.spec ?? null, s.level ?? null, s.ap, s.dp, s.joined_at ?? Date.now());
+  `).run(s.event_id, s.user_id, s.status, s.class ?? '', s.spec ?? null, s.level ?? null, s.ap, s.dp, s.joined_at ?? Date.now());
 }
 
 export function setSignupStatus(eventId, userId, status, joinedAt = null) {

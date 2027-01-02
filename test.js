@@ -177,8 +177,7 @@ const embed = evm
   .toJSON();
 assert.equal(embed.title, "Mirumok");
 assert.match(embed.footer.text, /Grind Spot/);
-assert.match(embed.fields[0].name, /DPS/);
-assert.match(embed.fields[1].name, /SHAI \(1/);
+assert.match(embed.fields[0].name, /MEMBERS \(1/);
 assert.match(embed.fields.at(-1).value, /calendar\.google\.com/);
 const rows = evm.buildEventRows(dbm.getEvent(eid), dbm.getSignups(eid));
 assert.equal(rows[0].toJSON().components.length, 2);

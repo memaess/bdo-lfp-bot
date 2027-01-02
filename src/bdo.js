@@ -1,38 +1,5 @@
 export class UserError extends Error {}
 
-export const CLASSES = [
-  "Warrior",
-  "Ranger",
-  "Sorceress",
-  "Berserker",
-  "Valkyrie",
-  "Musa",
-  "Maehwa",
-  "Ninja",
-  "Kunoichi",
-  "Witch",
-  "Wizard",
-  "Dark Knight",
-  "Striker",
-  "Mystic",
-  "Lahn",
-  "Archer",
-  "Shai",
-  "Guardian",
-  "Hashashin",
-  "Nova",
-  "Sage",
-  "Corsair",
-  "Drakania",
-  "Woosa",
-  "Maegu",
-  "Scholar",
-  "Dosa",
-  "Deadeye",
-  "Wukong",
-  "Seraph",
-];
-
 export const CONTENT = {
   grind: {
     label: "Grind Spot",
@@ -202,11 +169,6 @@ export function requireFutureWaktu(input, now = Date.now()) {
   if (!res.ok) throw new UserError(res.error);
   if (res.ts <= now) throw new UserError("Time must be in the future.");
   return res.ts;
-}
-
-export function normalizeClass(raw) {
-  const s = cleanLine(raw, "Class", 30);
-  return CLASSES.find((c) => c.toLowerCase() === s.toLowerCase()) ?? s;
 }
 
 export const isImageUrl = (url) => /\.(png|jpe?g|gif|webp)(\?|$)/i.test(url ?? "");

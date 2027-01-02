@@ -130,11 +130,14 @@ export async function postEvent(client, event) {
     throw new Error('Channel not found or not a text channel.');
   }
   const signups = getSignups(event.id);
+  // Only the role set in .env is pinged, never one picked by a command user.
+  const ping = process.env.PING_ROLE_ID?.trim();
   const msg = await channel.send({
+    ...(ping && { content: `<@&${ping}>` }),
     embeds: [buildEventEmbed(event, signups)],
     components: buildEventRows(event, signups),
     files: usesBanner(event) ? [BANNER] : [],
-    allowedMentions: { parse: [] },
+    allowedMentions: { parse: [], roles: ping ? [ping] : [] },
   });
   updateEventFields(event.id, { message_id: msg.id });
   return msg;

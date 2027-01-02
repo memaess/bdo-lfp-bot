@@ -49,6 +49,7 @@ Tests (no token needed): `npm test`
 - **Look:** one member list with signup order numbers, Google Calendar link. Black Shrine events show `banner.png` from the project root by default. Optional `image` (direct https image link), `role` and `duration`.
 - **Buttons:** **Join** (gear checked, waitlist when full) and **Leave**. Both close when the event starts.
 - **Waitlist:** the first eligible player moves up automatically and gets pinged.
+- **Role ping:** set `PING_ROLE_ID` in `.env` to mention that role on every new event post (recurring too). The role must be mentionable, or the bot needs the Mention Everyone permission.
 - **Time:** `DD/MM HH:mm` or `DD/MM/YYYY HH:mm` in UTC+7 (WIB), or a unix timestamp in seconds.
 - **Reminders:** members are pinged 2 hours, 1 hour, 15 minutes and 5 minutes before start (fixed).
 - **Recurring:** the next event is posted when the current one starts. Cancelling skips that occurrence only; `stop_series:True` ends the series.

@@ -267,7 +267,10 @@ const remId = dbm.insertEvent({
   reminder_minutes: 30,
 });
 assert.equal(evm.signUp(remId, "u1").status, "main");
+process.env.PING_ROLE_ID = "123";
 await evm.postEvent(fakeClient, dbm.getEvent(remId));
+assert.equal(calls.sends.at(-1).content, "<@&123>");
+assert.deepEqual(calls.sends.at(-1).allowedMentions.roles, ["123"]);
 
 const recId = dbm.insertEvent({
   guild_id: G,
